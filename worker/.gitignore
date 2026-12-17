@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+*.log
+!.dev.vars.example
+wrangler.e2e.jsonc
+worker-configuration.d.ts

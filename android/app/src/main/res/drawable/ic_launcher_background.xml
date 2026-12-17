@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tether's icon background: deep green, the same as the Allow button on the connector's sign-in page. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#1D3B2A" android:pathData="M0,0h108v108h-108z" />
+    <!-- A soft lighter band from the top left, so the flat colour has some depth. -->
+    <path android:fillColor="#24503A" android:pathData="M0,0h108v34c-30,6 -70,6 -108,40z" />
+</vector>

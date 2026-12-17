@@ -1,0 +1,6 @@
+# For local testing only, against the fake weather server in test/. Not real secrets.
+CONNECT_PASSPHRASE=correct-horse-battery-staple
+DEVICE_TOKEN=test-device-token-0123456789abcdef0123
+PUBLIC_URL=http://localhost:8787
+WEATHER_BASE=http://127.0.0.1:8791
+NWS_BASE=http://127.0.0.1:8791/nws

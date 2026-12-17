@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tether",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // To serve it on your own domain, deploy with: npx wrangler deploy --domain tether.example.com
+  // (or add "routes": [{ "pattern": "tether.example.com", "custom_domain": true }] here).
+  // Without one it runs on your workers.dev address.
+  // Sign-in records for Claude's connection (hashed tokens, encrypted grants) and the wrong-try counters.
+  // Wrangler creates this namespace on the first deploy.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  // One SQLite Durable Object holds what the phone sends: notifications (48 hours at most),
+  // the latest location only, phone status and queued dismissals. SQLite Durable Objects are on
+  // the Workers Free plan; this needs no separate database to create.
+  "durable_objects": { "bindings": [{ "name": "PHONE", "class_name": "PhoneStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PhoneStore"] }],
+  "vars": {
+    // Your public address, for example "https://tether.example.com".
+    // Left empty, the address the request came in on is used.
+    "PUBLIC_URL": "",
+    // Time zone for times in answers and for weather days.
+    "TIME_ZONE": "America/New_York",
+    // "fahrenheit" or "celsius".
+    "TEMP_UNIT": "fahrenheit"
+  },
+  // Logs carry no notification text: the code never logs request bodies.
+  "observability": { "enabled": true }
+  // Secrets (set with `wrangler secret put`, never in this file):
+  //   CONNECT_PASSPHRASE  16+ characters, typed once on the consent page when Claude connects
+  //   DEVICE_TOKEN        32+ random characters, pasted once into the phone app; only the phone uses it
+}
