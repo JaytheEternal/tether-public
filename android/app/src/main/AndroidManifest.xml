@@ -23,6 +23,34 @@
     <!-- Missed calls (read-only; granted in the app). Names come from the call log itself, so no contacts permission. -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
 
+    <!-- 1.0 -->
+    <!-- Precise location, used only once as a drive ends to save where the car is. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Driving by motion (Activity Recognition) and by the car's Bluetooth. -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <!-- "Hey Claude", heard on the phone; audio never leaves it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The live link and Hey Claude run in one foreground service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Find my phone, the ringer, volumes and stream mode. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <!-- Tether's own alarms: exact without asking (Android 13+), the alarm screen over the lock screen,
+         and a service that rings. systemExempted is the type Android gives apps that ring exact alarms. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The pre-shift check reads whether mobile data is on. -->
+    <uses-permission android:name="android.permission.READ_BASIC_PHONE_STATE" />
+
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -43,6 +71,23 @@
         </activity>
 
         <!-- "Share > Tether" from any app: links, text, photos and screenshots go to Claude. -->
+        <activity
+            android:name=".VoiceActivity"
+            android:exported="false"
+            android:label="Learn my voice" />
+
+        <!-- Opened by a "Hey Claude" wake: shows over the lock screen, asks for the unlock, then opens Claude. -->
+        <activity
+            android:name=".WakeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <activity
             android:name=".ShareActivity"
             android:exported="true"
@@ -78,6 +123,67 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/tether_widget_info" />
+        </receiver>
+
+        <!-- Live link to the server and the "Hey Claude" listener. -->
+        <service
+            android:name=".TetherService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|microphone">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a connection to the user's own server open so commands they send from Claude (ring the phone, silence it) arrive within seconds." />
+        </service>
+
+
+        <!-- Tether's own alarms. All three also work after a restart, before the phone is unlocked. -->
+        <activity
+            android:name=".AlarmActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="Alarm"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:turnScreenOn="true" />
+        <service
+            android:name=".AlarmService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="systemExempted|mediaPlayback" />
+        <receiver
+            android:name=".AlarmReceiver"
+            android:directBootAware="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- Notification buttons and timed jobs (stop ringing, copy, stream mode on and off). -->
+        <receiver android:name=".ActionReceiver" android:exported="false" />
+
+        <!-- Activity Recognition results (sent by Google Play services through a PendingIntent). -->
+        <receiver android:name=".MotionReceiver" android:exported="false" />
+
+        <receiver android:name=".CarReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
         </receiver>
 
         <service

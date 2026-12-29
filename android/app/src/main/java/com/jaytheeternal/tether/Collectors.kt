@@ -15,6 +15,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
@@ -48,6 +49,13 @@ object Collectors {
             .put("openClockApp", Settings.canDrawOverlays(context))
             .put("postNotifications", Build.VERSION.SDK_INT < 33 || granted(context, Manifest.permission.POST_NOTIFICATIONS))
             .put("callLog", granted(context, Manifest.permission.READ_CALL_LOG))
+            .put("preciseLocation", granted(context, Manifest.permission.ACCESS_FINE_LOCATION))
+            .put("motion", Motion.allowed(context))
+            .put("bluetooth", Motion.bluetoothAllowed(context))
+            .put("microphone", WakeWord.micAllowed(context))
+            .put("battery", context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName))
+            .put("exactAlarms", Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
+            .put("fullScreenAlarms", Alarms.fullScreen(context))
     }
 
     private fun granted(context: Context, perm: String) =

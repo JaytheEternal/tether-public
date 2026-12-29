@@ -1,6 +1,6 @@
 {
   "name": "tether",
-  "version": "0.2.0",
+  "version": "1.1.0",
   "description": "Tether: a remote MCP server on Cloudflare Workers that connects Claude to your Android phone",
   "scripts": {
     "dev": "wrangler dev",

@@ -12,7 +12,7 @@ import android.widget.RemoteViews
 /**
  * The home screen widget: the note Claude last put there (set_widget_text), and a status line with
  * Tether's last check-in and driving mode. Tapping the note opens the Claude app; tapping the status
- * line checks in now.
+ * line checks in now; the Claude button opens the Claude app.
  */
 class TetherWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = update(context)
@@ -27,7 +27,6 @@ class TetherWidget : AppWidgetProvider() {
 
     companion object {
         const val ACTION_REFRESH = "com.jaytheeternal.tether.WIDGET_REFRESH"
-        private const val CLAUDE_APP = "com.anthropic.claude"
 
         fun update(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
@@ -47,13 +46,7 @@ class TetherWidget : AppWidgetProvider() {
             if (prefs.drivingOn) parts += "Driving"
             views.setTextViewText(R.id.widget_status, parts.joinToString(" · ") + " · tap to sync")
 
-            val open = context.packageManager.getLaunchIntentForPackage(CLAUDE_APP)
-                ?: Intent(context, MainActivity::class.java)
-            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            views.setOnClickPendingIntent(
-                R.id.widget_body,
-                PendingIntent.getActivity(context, 1, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
-            )
+            views.setOnClickPendingIntent(R.id.widget_body, ClaudeLauncher.pending(context))
             views.setOnClickPendingIntent(
                 R.id.widget_title,
                 PendingIntent.getActivity(context, 2, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),

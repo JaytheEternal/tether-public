@@ -110,7 +110,9 @@ assert.equal(init.serverInfo.name, 'tether');
 const { tools } = await mcp('tools/list', {});
 const TOOLS = ['clear_notifications', 'clear_shared', 'control_media', 'forget_phone_data', 'get_driving_status', 'get_location', 'get_missed_calls',
   'get_notifications', 'get_now_playing', 'get_phone_status', 'get_screen_time', 'get_shared', 'get_shift_recap', 'get_weather', 'list_shared',
-  'reply_to_notification', 'set_alarm', 'set_do_not_disturb', 'set_driving_mode', 'set_timer', 'set_widget_text'];
+  'reply_to_notification', 'set_alarm', 'set_do_not_disturb', 'set_driving_mode', 'set_timer', 'set_widget_text',
+  'get_parked_location', 'get_shift_log', 'ring_phone', 'send_to_phone', 'set_lost_mode', 'set_ringer', 'set_stream_mode', 'set_volume',
+  'get_notification_log', 'clear_notification_log', 'list_alarms', 'add_alarm', 'change_alarm', 'delete_alarm', 'stop_alarm'];
 assert.deepEqual(tools.map((t) => t.name).sort(), [...TOOLS].sort());
 ok(`${TOOLS.length} tools listed`);
 
@@ -199,6 +201,28 @@ r = await call('get_notifications');
 assert.doesNotMatch(r.text, /YouTube/);
 ok('results come back; cleared notifications are deleted; status shows battery, DND and failures');
 
+r = await call('get_notification_log', { hours: 48 });
+assert.match(r.text, /4 notifications in the last 48 h/);
+assert.match(r.text, /Patch notes 26\.24 \(cleared /, 'a swiped-away notification stays in the log');
+assert.match(r.text, /dinner at 7\? \(still on phone, id \d+\)/);
+r = await call('get_notification_log', { hours: 48, cleared_only: true });
+assert.match(r.text, /2 cleared notifications/);
+assert.doesNotMatch(r.text, /Discord/);
+r = await call('get_notification_log', { hours: 2, app: 'weather' });
+assert.match(r.text, /No notifications from "weather"/);
+r = await call('get_notification_log', { hours: 2 });
+assert.doesNotMatch(r.text, /Rain soon/, 'the time window applies');
+ok('the notification log keeps swiped-away notifications, marks what is still on the phone, and filters');
+
+res = await sync({ posted: [{ key: 'code1', pkg: 'com.google.android.apps.messaging', app: 'Messages', title: 'Acme', text: 'Your verification code is 482913', postedAt: Date.now() - 1000 }] });
+r = await call('get_notification_log', { hours: 1, app: 'Messages' });
+assert.match(r.text, /\[code hidden\]/);
+assert.doesNotMatch(r.text, /482913/);
+res = await sync({ removed: ['code1'] });
+r = await call('clear_notification_log', { app: 'Messages' });
+assert.match(r.text, /Deleted 1 log entry/);
+ok('the log hides sign-in codes again, and clear_notification_log empties one app');
+
 r = await call('get_location');
 assert.match(r.text, /Near Capitol Hill, Denver/);
 assert.match(r.text, /39\.74, -104\.98/, 'stored rounded to about 1 km');
@@ -228,7 +252,7 @@ r = await call('get_driving_status');
 assert.match(r.text, /Driving now: yes/);
 assert.match(r.text, /1 notification so far/);
 r = await call('get_notifications');
-assert.match(r.text, /The user is driving \(Uber Driver/);
+assert.match(r.text, /The user is driving \(because Uber Driver is online or open/);
 res = await sync({ posted: [{ key: 'd2', pkg: 'com.google.android.youtube', app: 'YouTube', title: 'Live now', text: 'A friend is live', postedAt: Date.now() - 5000 }], removed: ['d1'] });
 res = await sync({ device: { driving: { on: false, endedAt: Date.now(), source: 'uber', mode: 'auto' } } });
 r = await call('get_phone_status');
@@ -300,10 +324,127 @@ r = await call('clear_shared', { all: true });
 assert.match(r.text, /Deleted 2 shared items/);
 ok('Share to Claude: links and pictures arrive, a picture comes back as an image, and they clear');
 
+
+// ---- 1.0: driving hours, parking, find my phone, sound, send to phone, live link, settings backup ----
+r = await call('get_shift_log', { days: 7 });
+assert.match(r.text, /Driving in the last 7 days: .* over 1 day/);
+assert.match(r.text, /- \w{3}, \w{3} \d+: /);
+ok('get_shift_log sums the driving hours by day');
+
+r = await call('get_parked_location');
+assert.match(r.text, /No parking spot saved yet/);
+res = await sync({ parked: { lat: 39.739236, lon: -104.990251, accuracyM: 8, at: Date.now() - 1000 } });
+assert.equal(res.status, 200);
+r = await call('get_parked_location');
+assert.match(r.text, /Parked at 39\.73924, -104\.99025 \(within about 8 m\)/, 'kept precise, unlike location');
+assert.match(r.text, /google\.com\/maps\/search\/\?api=1&query=39\.73924,-104\.99025/);
+ok('the parking spot is kept precise, with a map link');
+
+// The live link: a WebSocket that gets "sync" when a command is queued.
+res = await fetch(`${BASE}/device/live`, { headers: { Authorization: `Bearer ${DEVICE}` } });
+assert.equal(res.status, 426, 'not a WebSocket');
+const live = new WebSocket(`${BASE.replace(/^http/, 'ws')}/device/live`, { headers: { Authorization: `Bearer ${DEVICE}` } });
+const got = [];
+live.addEventListener('message', (e) => got.push(String(e.data)));
+await new Promise((resolve, reject) => { live.addEventListener('open', resolve); live.addEventListener('error', reject); });
+live.send('ping');
+await new Promise((resolve) => setTimeout(resolve, 300));
+assert.ok(got.includes('pong'), 'ping is answered');
+r = await call('get_phone_status');
+assert.match(r.text, /Live link \(instant commands\): connected/);
+r = await call('ring_phone', { seconds: 45 });
+assert.match(r.text, /ring for 45 s\. The live link is connected/);
+await new Promise((resolve) => setTimeout(resolve, 300));
+assert.ok(got.includes('sync'), 'queuing a command nudges the phone');
+const bad = new WebSocket(`${BASE.replace(/^http/, 'ws')}/device/live`, { headers: { Authorization: 'Bearer nope' } });
+await new Promise((resolve) => { bad.addEventListener('error', resolve); bad.addEventListener('close', resolve); });
+assert.notEqual(bad.readyState, WebSocket.OPEN);
+ok('the live link answers pings, nudges the phone when a command is queued, and needs the token');
+
+await call('set_lost_mode', { on: true });
+await call('set_ringer', { mode: 'vibrate' });
+r = await call('set_volume', {});
+assert.ok(r.isError);
+await call('set_volume', { media: 40, alarm: 100 });
+await call('set_stream_mode', { on: true, minutes: 120 });
+r = await call('send_to_phone', { title: 'Bad', url: 'javascript:alert(1)' });
+assert.ok(r.isError, 'only http(s) links');
+r = await call('send_to_phone', { title: 'Both', url: 'https://a.example', address: '1 Main St' });
+assert.ok(r.isError);
+await call('send_to_phone', { title: 'Pickup', text: 'Rider at the side door', address: '1701 Wynkoop St, Denver' });
+res = await sync({});
+reply = await res.json();
+const kinds = reply.commands.map((c) => c.kind);
+for (const k of ['ring', 'lost', 'ringer', 'volume', 'stream', 'notify']) assert.ok(kinds.includes(k), k);
+assert.deepEqual(reply.commands.find((c) => c.kind === 'volume').args, { media: 40, alarm: 100 });
+assert.equal(reply.commands.find((c) => c.kind === 'stream').args.minutes, 120);
+assert.equal(reply.commands.find((c) => c.kind === 'notify').args.address, '1701 Wynkoop St, Denver');
+res = await sync({
+  results: reply.commands.map((c) => ({ id: c.id, ok: true })),
+  device: {
+    live: true, ringer: 'vibrate', volumes: { media: 40, alarm: 100 }, lost: { on: true, since: Date.now() }, stream: { on: true, until: Date.now() + 7200_000 },
+    wake: { mode: 'charging', listening: true, heardAt: Date.now() - 60000, ready: true }, preShift: { at: Date.now(), problems: ['battery 18% and not charging'] },
+  },
+});
+r = await call('get_phone_status');
+assert.match(r.text, /Ringer: vibrate; volumes media 40%, alarm 100%/);
+assert.match(r.text, /Lost mode is on/);
+assert.match(r.text, /heard "Hey Claude" at/);
+assert.match(r.text, /Stream mode is on: the phone is silenced until/);
+assert.match(r.text, /When driving started, the phone found: battery 18% and not charging/);
+assert.match(r.text, /"Hey Claude" wake word: while charging, listening now/);
+live.close();
+ok('find my phone, lost mode, ringer, volume, stream mode and send to phone queue; the phone reports them back');
+
+const settingsUrl = `${BASE}/device/settings`;
+res = await fetch(settingsUrl, { headers: { Authorization: `Bearer ${DEVICE}` } });
+assert.equal(res.status, 404);
+res = await fetch(settingsUrl, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ version: 1, apps: { 'com.discord': true }, token: 'must-not-be-kept' }) });
+assert.equal(res.status, 200);
+res = await fetch(settingsUrl, { headers: { Authorization: 'Bearer wrong' } });
+assert.equal(res.status, 401);
+res = await fetch(settingsUrl, { headers: { Authorization: `Bearer ${DEVICE}` } });
+const saved = await res.json();
+assert.deepEqual(saved.settings, { version: 1, apps: { 'com.discord': true } }, 'the token is never kept in a backup');
+ok('settings backup saves and restores with the device token, without the token itself');
+
 res = await sync({ activeKeys: [] });
 r = await call('get_notifications', { hours: 48 });
 assert.match(r.text, /No notifications/);
-ok('a full key list from the phone drops anything it no longer shows');
+r = await call('get_notification_log', { hours: 48, app: 'Discord' });
+assert.match(r.text, /dinner at 7\? \(cleared /);
+ok('a full key list from the phone drops anything it no longer shows, and the log marks it cleared');
+
+// Tether's own alarms: an app without them gets nothing queued; a newer one gets each change until it confirms it.
+r = await call('add_alarm', { hour: 7 });
+assert.ok(r.isError && /1\.1\.0/.test(r.text));
+const own = { list: [], applied: [], events: [], ringing: null, zone: 'America/New_York', exact: true, fullScreen: true, notifications: true, silenced: false };
+await sync({ alarms: own });
+r = await call('add_alarm', { hour: 7, minute: 30, label: 'Work', days: ['mon', 'fri'] });
+assert.match(r.text, /NOT ON THE PHONE YET/);
+let change = (await (await sync({ alarms: own })).json()).alarmChanges;
+assert.equal(change.length, 1);
+assert.equal(change[0].op, 'put');
+assert.deepEqual(change[0].alarm.days, [1, 5]);
+own.list = [{ ...change[0].alarm, nextAt: Date.now() + 3600_000 }];
+own.applied = [change[0].id];
+assert.deepEqual((await (await sync({ alarms: own })).json()).alarmChanges, []);
+r = await call('add_alarm', { hour: 7, minute: 30, days: ['fri'] });
+assert.ok(r.isError && /already an alarm/.test(r.text));
+r = await call('list_alarms');
+assert.match(r.text, /7:30 AM, Mon, Fri, "Work"/);
+assert.doesNotMatch(r.text, /NOT ON THE PHONE/);
+r = await call('stop_alarm');
+assert.ok(r.isError && /no Tether alarm is ringing/.test(r.text));
+r = await call('delete_alarm', { ids: [own.list[0].id] });
+change = (await (await sync({ alarms: own })).json()).alarmChanges;
+assert.deepEqual([change[0].op, change[0].alarmId], ['delete', own.list[0].id]);
+own.applied.push(change[0].id);
+own.list = [];
+await sync({ alarms: own });
+r = await call('list_alarms');
+assert.match(r.text, /No Tether alarms are set/);
+ok("Tether's own alarms: added, listed, no duplicates, deleted, each confirmed by the phone");
 
 r = await call('forget_phone_data');
 assert.match(r.text, /Deleted everything/);
@@ -311,6 +452,12 @@ r = await call('get_location');
 assert.match(r.text, /No location yet/);
 r = await call('get_shift_recap');
 assert.match(r.text, /No driving shift/);
+r = await call('get_shift_log');
+assert.match(r.text, /No driving/);
+r = await call('get_parked_location');
+assert.match(r.text, /No parking spot/);
+r = await call('get_notification_log', { hours: 48 });
+assert.match(r.text, /No notifications in the log/);
 ok('forget_phone_data wipes it all');
 
 console.log(`\nAll ${step} checks passed.`);

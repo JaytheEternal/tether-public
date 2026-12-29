@@ -1,20 +1,14 @@
 package com.jaytheeternal.tether
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
-import android.graphics.PixelFormat
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
-import android.view.View
-import android.view.WindowManager
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -24,7 +18,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-/** Carries out what Claude queued: clear, reply, Do Not Disturb, alarm, timer, media buttons, driving mode. */
+/**
+ * Carries out what Claude queued: clear, reply, Do Not Disturb, alarm, timer, media buttons, driving mode,
+ * and from 1.0: ring (find my phone), ringer, volume, stream mode, notes sent to the phone, lost mode.
+ */
 object Commands {
     data class Result(val ok: Boolean, val error: String? = null)
 
@@ -40,10 +37,27 @@ object Commands {
             "timer" -> timer(context, args)
             "media" -> Media.control(context, args)
             "driving" -> Driving.setMode(context, args.optString("mode"))
+            "ring" -> Sound.ringCommand(context, args)
+            "ringer" -> Sound.setRinger(context, args)
+            "volume" -> Sound.setVolume(context, args)
+            "stream" -> Sound.streamCommand(context, args)
+            "notify" -> Notify.fromClaude(context, args)
+            "lost" -> lost(context, args)
             else -> Result(false, "This Tether app version doesn't know \"$kind\"; update the app.")
         }
     } catch (e: Exception) {
         Result(false, e.message ?: e.javaClass.simpleName)
+    }
+
+    /** Lost mode: listen for "Hey Claude" whatever the setting, and ring when it's heard. */
+    private fun lost(context: Context, args: JSONObject): Result {
+        val on = args.optBoolean("on")
+        Prefs(context).lostMode = on
+        TetherService.refresh(context)
+        if (on && !WakeWord.canListen(context)) {
+            return Result(false, "Lost mode is on, but the phone can't listen for \"Hey Claude\": ${WakeWord.whyNot(context)} Ringing the phone still works.")
+        }
+        return Result(true)
     }
 
     private fun dismiss(listener: TetherListener, args: JSONObject): Result {
@@ -141,37 +155,7 @@ object Commands {
             // Called on a background thread (check-ins never run on the main one), so waiting here is safe.
             val error = AtomicReference<String?>("the phone didn't open the clock app in time")
             val done = CountDownLatch(1)
-            val main = Handler(Looper.getMainLooper())
-            main.post {
-                val wm = context.getSystemService(WindowManager::class.java)
-                val view = View(context)
-                try {
-                    wm.addView(
-                        view,
-                        WindowManager.LayoutParams(
-                            1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                            PixelFormat.TRANSLUCENT,
-                        ),
-                    )
-                } catch (e: Exception) {
-                    error.set(e.message ?: "couldn't show the overlay")
-                    done.countDown()
-                    return@post
-                }
-                // Android 15 only counts the overlay once it is actually on screen: give it a frame or two.
-                main.postDelayed({
-                    try {
-                        context.startActivity(intent)
-                        error.set(null)
-                    } catch (e: Exception) {
-                        error.set(e.message ?: "couldn't open the clock app")
-                    } finally {
-                        main.postDelayed({ runCatching { wm.removeView(view) } }, 1500)
-                        done.countDown()
-                    }
-                }, 150)
-            }
+            BackgroundLaunch.start(context, intent) { error.set(it); done.countDown() }
             // A timeout leaves the "didn't open" error in place, so it falls through to the tap-to-set notification.
             done.await(5, TimeUnit.SECONDS)
             if (error.get() == null) return Result(true)
@@ -181,12 +165,11 @@ object Commands {
     }
 
     private fun tapToSet(context: Context, intent: Intent, what: String) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("tether", "Tether", NotificationManager.IMPORTANCE_HIGH))
         val pi = PendingIntent.getActivity(context, what.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        nm.notify(
+        Notify.post(
+            context,
             what.hashCode(),
-            Notification.Builder(context, "tether")
+            Notification.Builder(context, Notify.TETHER)
                 .setSmallIcon(R.drawable.ic_stat_tether)
                 .setContentTitle(what)
                 .setContentText("From Claude. Tap to set it in your clock app.")

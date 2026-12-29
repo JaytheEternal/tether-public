@@ -1,28 +1,39 @@
 package com.jaytheeternal.tether
 
 /**
- * What may leave the phone. Three tiers:
- * - Never: banks, payments, money transfer, crypto and investing, authenticators and password managers.
- *   These can't be turned on in the app; change this file to change that.
+ * What may leave the phone. Four tiers:
+ * - Secret: authenticators, password managers and Tether itself. Never shared, can't be turned on in the app;
+ *   change this file to change that.
+ * - Bank: banks, payments, money transfer, crypto, investing and pay-later. Off unless "Bank and payment alerts"
+ *   is turned on in the app, and then each app is still off until the user picks it. Spending alerts are useful
+ *   to Claude; sign-in codes in them are hidden like everywhere else.
  * - Off until the user turns them on: texts, chat apps, mail, calls, and Claude itself. They carry other
  *   people's words (family and friends), so they wait for the user's say-so per app.
  * - Everything else: on, and can be turned off per app.
  * Whatever passes still has sign-in codes and long card-like numbers hidden before it is sent.
  */
 object Filters {
-    private val NEVER_PACKAGES = setOf(
-        "com.venmo", "com.squareup.cash", "com.paypal.android.p2pmobile", "com.zellepay.zelle",
-        "com.google.android.apps.walletnfcrel", "com.samsung.android.spay", "com.google.android.apps.nbu.paisa.user",
+    enum class Tier { SECRET, BANK, OFF, ON }
+
+    private val SECRET_PACKAGES = setOf(
         "com.google.android.apps.authenticator2", "com.azure.authenticator", "com.authy.authy", "com.duosecurity.duomobile",
         "com.okta.android.auth", "com.onepassword.android", "com.x8bit.bitwarden", "com.lastpass.lpandroid",
-        "com.dashlane", "com.callpod.android_apps.keeper", "com.coinbase.android", "com.robinhood.android",
-        "com.chime.android", "com.sofi.mobile", "com.affirm.central", "com.klarna.android", "com.afterpaymobile",
+        "com.dashlane", "com.callpod.android_apps.keeper", "com.agilebits.onepassword", "com.yubico.yubioath",
+        "proton.android.pass", "org.fedorahosted.freeotp", "com.beemdevelopment.aegis",
     )
-    private val NEVER_WORDS = listOf(
+    private val SECRET_WORDS = listOf(
+        "authenticator", "2fa", "otp", "password", "1password", "bitwarden", "lastpass", "dashlane", "keepass", "passkey",
+    )
+    private val BANK_PACKAGES = setOf(
+        "com.venmo", "com.squareup.cash", "com.paypal.android.p2pmobile", "com.zellepay.zelle",
+        "com.google.android.apps.walletnfcrel", "com.samsung.android.spay", "com.google.android.apps.nbu.paisa.user",
+        "com.coinbase.android", "com.robinhood.android", "com.chime.android", "com.sofi.mobile", "com.affirm.central",
+        "com.klarna.android", "com.afterpaymobile",
+    )
+    private val BANK_WORDS = listOf(
         "bank", "creditunion", "credit union", "alliant", "venmo", "paypal", "cashapp", "cash app", "zelle", "wallet",
-        "authenticator", "2fa", "otp", "password", "1password", "bitwarden", "lastpass", "dashlane", "coinbase",
-        "robinhood", "crypto", "fidelity", "schwab", "vanguard", "capitalone", "capital one", "chase", "wellsfargo",
-        "wells fargo", "bankofamerica", "amex", "americanexpress", "synchrony", "klarna", "affirm", "afterpay",
+        "coinbase", "robinhood", "crypto", "fidelity", "schwab", "vanguard", "capitalone", "capital one", "chase", "wellsfargo",
+        "wells fargo", "bankofamerica", "amex", "americanexpress", "synchrony", "klarna", "affirm", "afterpay", "discover card",
     )
 
     private val OFF_PACKAGES = setOf(
@@ -35,12 +46,18 @@ object Filters {
     )
     private val OFF_WORDS = listOf("messag", "sms", "mms", "mail", "chat", "dialer", "telecom", "messenger")
 
-    /** Never shared, can't be switched on in the app. */
-    fun isNever(pkg: String, label: String): Boolean {
-        if (pkg == BuildConfig.APPLICATION_ID || pkg in NEVER_PACKAGES) return true
+    fun tier(pkg: String, label: String): Tier {
         val hay = "$pkg ${label.lowercase()}".lowercase()
-        return NEVER_WORDS.any { hay.contains(it) }
+        if (pkg == BuildConfig.APPLICATION_ID || pkg in SECRET_PACKAGES || SECRET_WORDS.any { hay.contains(it) }) return Tier.SECRET
+        if (pkg in BANK_PACKAGES || BANK_WORDS.any { hay.contains(it) }) return Tier.BANK
+        return if (defaultOn(pkg, label)) Tier.ON else Tier.OFF
     }
+
+    /** Never shared, can't be switched on in the app: password managers and authenticators. */
+    fun isSecret(pkg: String, label: String): Boolean = tier(pkg, label) == Tier.SECRET
+
+    /** Shared only with "Bank and payment alerts" on and the app picked. */
+    fun isBank(pkg: String, label: String): Boolean = tier(pkg, label) == Tier.BANK
 
     /** Shared unless the user turned it off; texts and chat apps start off. */
     fun defaultOn(pkg: String, label: String): Boolean {

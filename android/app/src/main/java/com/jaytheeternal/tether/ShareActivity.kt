@@ -31,7 +31,7 @@ class ShareActivity : Activity() {
         when {
             prefs.paused -> done("Tether is paused, so nothing was sent.")
             prefs.token.length < 32 || !prefs.server.startsWith("http") -> done("Finish setting up Tether first.")
-            from != null && Filters.isNever(from, Collectors.label(this, from)) -> done("Tether doesn't send anything from bank, payment or password apps.")
+            from != null && Filters.isSecret(from, Collectors.label(this, from)) -> done("Tether doesn't send anything from password or authenticator apps.")
             else -> {
                 Toast.makeText(this, "Sending to Claude…", Toast.LENGTH_SHORT).show()
                 val fromLabel = from?.let { Collectors.label(this, it) }

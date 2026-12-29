@@ -6,3 +6,11 @@ local.properties
 .idea/
 *.iml
 captures/
+
+# Hey Claude: only the openly licensed release models (listed in assets/wakeword/NOTICE.md) belong in git.
+# Keep openWakeWord's own model files and any dev-build wake model out.
+app/src/main/assets/wakeword/*
+!app/src/main/assets/wakeword/NOTICE.md
+!app/src/main/assets/wakeword/hey_claude.onnx
+!app/src/main/assets/wakeword/melspectrogram.onnx
+!app/src/main/assets/wakeword/embedding_model.onnx

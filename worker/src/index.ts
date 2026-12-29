@@ -4,8 +4,9 @@
 // - /mcp is Claude's. The first time, Claude is sent through this Worker's own OAuth sign-in, where the
 //   lock is a passphrase only you know (CONNECT_PASSPHRASE), typed once on the consent page. Changing the
 //   secret cuts off every connection made with the old one.
-// - /device/sync and /device/share are the phone's. The Tether app sends DEVICE_TOKEN as a bearer token on every
-//   check-in and with everything you send from the Share menu.
+// - /device/* is the phone's: sync (check-ins), share (the Share menu), live (a WebSocket that only says "check in
+//   now", so commands reach the phone in seconds) and settings (the app's settings backup). The Tether app sends
+//   DEVICE_TOKEN as a bearer token on every one of them.
 //   Claude's tokens don't open it, and the phone's token doesn't open /mcp.
 import {
   AuthorizationError,
@@ -15,7 +16,7 @@ import {
   type OAuthHelpers,
 } from '@cloudflare/workers-oauth-provider';
 import { handleMcp } from './mcp';
-import { MAX_IMAGE_B64, PHONE_ID, type ShareIn, type SyncIn } from './store';
+import { MAX_IMAGE_B64, MAX_SETTINGS_BYTES, PHONE_ID, type ShareIn, type SyncIn } from './store';
 export { PhoneStore } from './store';
 
 type EnvWithHelpers = Env & { OAUTH_PROVIDER: OAuthHelpers };
@@ -68,7 +69,7 @@ function consentPage(details: ConsentDescription, handle: string, headers: Heade
     `<h1>Allow ${name} to reach your phone through Tether?</h1>
 <p>${origin} Access will be sent to <strong>${escape(details.redirectHost)}</strong>.</p>
 ${details.redirectIsLoopback ? '<p class="warn">This sends access to an app on your computer. Continue only if you just started connecting from it.</p>' : ''}
-<p>It will be able to read the notifications Tether passes on, your rough location, battery, screen time, missed calls, what's playing, whether you're driving, and what you share to Tether, and get weather. It can clear notifications, send replies you approve, set Do Not Disturb, alarms and timers, press play, pause and skip, turn driving mode on or off, and write on the home screen widget. Which apps it sees is set only in the Tether app on your phone.</p>
+<p>It will be able to read the notifications Tether passes on, your rough location and where you last parked, battery, screen time, missed calls, what's playing, whether you're driving and your driving hours, and what you share to Tether, and get weather. It can clear notifications, send replies you approve, set Do Not Disturb, the ringer, volume, alarms and timers, list, change, stop and delete the alarms made in Tether, ring your phone loudly to find it, turn on lost mode, send links and notes to your phone, press play, pause and skip, turn driving and stream mode on or off, and write on the home screen widget. Which apps it sees is set only in the Tether app on your phone.</p>
 ${error ? `<p class="warn">${error}</p>` : ''}
 <form method="post">
 <input type="hidden" name="handle" value="${escape(handle)}">
@@ -163,15 +164,22 @@ async function tokenMatches(env: Env, header: string | null): Promise<boolean> {
   return (crypto.subtle as any).timingSafeEqual(a, b);
 }
 
-/** Checks the phone's token and reads its JSON body. Returns the body, or the Response to send back. */
-async function deviceBody<T>(request: Request, env: Env, maxBytes: number): Promise<T | Response> {
-  if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
+/** Checks the phone's token. Returns null when it's right, or the Response to send back. */
+async function deviceAuth(request: Request, env: Env): Promise<Response | null> {
   const fails = Number((await env.OAUTH_KV.get(deviceFailKey())) ?? 0);
   if (fails >= MAX_DEVICE_FAILS) return json({ error: 'Too many wrong tokens this hour.' }, 429);
   if (!(await tokenMatches(env, request.headers.get('Authorization')))) {
     await env.OAUTH_KV.put(deviceFailKey(), String(fails + 1), { expirationTtl: 7200 });
     return json({ error: 'Wrong device token.' }, 401);
   }
+  return null;
+}
+
+/** Checks the phone's token and reads its JSON body. Returns the body, or the Response to send back. */
+async function deviceBody<T>(request: Request, env: Env, maxBytes: number): Promise<T | Response> {
+  if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
+  const denied = await deviceAuth(request, env);
+  if (denied) return denied;
   const length = Number(request.headers.get('Content-Length') ?? 0);
   if (length > maxBytes) return json({ error: 'Too large.' }, 413);
   try {
@@ -209,6 +217,34 @@ async function handleShare(request: Request, env: Env): Promise<Response> {
   return json({ id: await store.addShare(body) });
 }
 
+/**
+ * The live link: a WebSocket the phone keeps open from its foreground service. It carries no data, only a
+ * "sync" nudge when a command is queued, so commands still travel (and are acknowledged) through /device/sync.
+ * The Durable Object hibernates between nudges, and answers the phone's "ping" without waking.
+ */
+async function handleLive(request: Request, env: Env): Promise<Response> {
+  if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return json({ error: 'WebSocket only.' }, 426);
+  const denied = await deviceAuth(request, env);
+  if (denied) return denied;
+  const store = env.PHONE.get(env.PHONE.idFromName(PHONE_ID));
+  return store.fetch(new Request('https://phone/live', { headers: request.headers }));
+}
+
+/** The Tether app's settings backup (which apps are on, driving and wake word settings), never the token. */
+async function handleSettings(request: Request, env: Env): Promise<Response> {
+  const store = env.PHONE.get(env.PHONE.idFromName(PHONE_ID));
+  if (request.method === 'GET') {
+    const denied = await deviceAuth(request, env);
+    if (denied) return denied;
+    const saved = await store.settings();
+    return saved ? json(saved) : json({ error: 'No settings saved yet.' }, 404);
+  }
+  const body = await deviceBody<Record<string, unknown>>(request, env, MAX_SETTINGS_BYTES);
+  if (body instanceof Response) return body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Settings must be a JSON object.' }, 400);
+  return json({ savedAt: await store.saveSettings(body) });
+}
+
 function makeProvider(origin: string) {
   return new OAuthProvider<Env>({
     apiRoute: '/mcp',
@@ -244,6 +280,8 @@ export default {
     const path = new URL(request.url).pathname;
     if (path === '/device/sync') return handleDevice(request, env);
     if (path === '/device/share') return handleShare(request, env);
+    if (path === '/device/live') return handleLive(request, env);
+    if (path === '/device/settings') return handleSettings(request, env);
     const origin = publicOrigin(request, env);
     let provider = providers.get(origin);
     if (!provider) providers.set(origin, (provider = makeProvider(origin)));

@@ -28,7 +28,7 @@ object Media {
 
     private fun allowed(context: Context, prefs: Prefs, c: MediaController): Boolean {
         val label = Collectors.label(context, c.packageName)
-        return !Filters.isNever(c.packageName, label) && !prefs.appTurnedOff(c.packageName)
+        return !Filters.isSecret(c.packageName, label) && !(Filters.isBank(c.packageName, label) && !prefs.appAllowed(c.packageName, label)) && !prefs.appTurnedOff(c.packageName)
     }
 
     private fun stateName(s: Int?) = when (s) {
